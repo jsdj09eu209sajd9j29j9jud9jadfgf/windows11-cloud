@@ -1,42 +1,99 @@
 
-name: Download Windows 10 ISO
+name: Windows VM - QEMU Setup
 
 on:
   workflow_dispatch:
 
 jobs:
-  download:
+  setup:
     runs-on: windows-latest
     timeout-minutes: 30
 
     steps:
-      - name: Check runner
+      - name: Check Windows runner
         shell: pwsh
         run: |
+          Write-Host "Checking Windows runner..."
+
           Get-ComputerInfo |
-            Select-Object WindowsProductName,
-                          WindowsVersion
+            Select-Object WindowsProductName, WindowsVersion
+
+      - name: Check hardware resources
+        shell: pwsh
+        run: |
+          $computer = Get-CimInstance Win32_ComputerSystem
+
+          Write-Host "CPU cores:"
+          Write-Host $computer.NumberOfLogicalProcessors
+
+          Write-Host "RAM (GB):"
+          Write-Host ([math]::Round(
+            $computer.TotalPhysicalMemory / 1GB, 2
+          ))
+
+          Write-Host "Hypervisor present:"
+          Write-Host $computer.HypervisorPresent
 
       - name: Check available storage
         shell: pwsh
         run: |
-          Get-PSDrive C |
-            Format-List Used,Free
+          $drive = Get-PSDrive C
+
+          Write-Host "Free disk space (GB):"
+          Write-Host ([math]::Round(
+            $drive.Free / 1GB, 2
+          ))
 
       - name: Install QEMU
         shell: pwsh
         run: |
-          choco install qemu -y
+          choco install qemu -y --no-progress
 
-      - name: Verify QEMU
+      - name: Locate and verify QEMU
+        shell: pwsh
+        run: |
+          $searchPaths = @(
+            "C:\Program Files\qemu",
+            "C:\Program Files (x86)\qemu"
+          )
+
+          $qemu = $null
+
+          foreach ($path in $searchPaths) {
+            $candidate = Join-Path $path "qemu-system-x86_64.exe"
+
+            if (Test-Path $candidate) {
+              $qemu = $candidate
+              break
+            }
+          }
+
+          if (-not $qemu) {
+            $qemu = Get-ChildItem `
+              "C:\Program Files" `
+              -Filter "qemu-system-x86_64.exe" `
+              -Recurse `
+              -ErrorAction SilentlyContinue |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+
+          if (-not $qemu) {
+            Write-Error "QEMU executable not found."
+            exit 1
+          }
+
+          $qemuDir = Split-Path $qemu
+
+          $qemuDir | Out-File $env:GITHUB_PATH -Append
+
+          Write-Host "QEMU executable found:"
+          Write-Host $qemu
+
+          & $qemu --version
+
+      - name: Verify QEMU availability
         shell: pwsh
         run: |
           qemu-system-x86_64 --version
 
-      - name: Report environment
-        shell: pwsh
-        run: |
-          Get-CimInstance Win32_ComputerSystem |
-            Format-List NumberOfLogicalProcessors,
-                        TotalPhysicalMemory,
-                        HypervisorPresent
+          Write-Host "QEMU installation successful!"
