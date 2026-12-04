@@ -1,0 +1,90 @@
+
+name: Tiny11 Core - Automated Preparation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Prepare Tiny11 Core
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check runner resources
+        shell: pwsh
+        run: |
+          $computer = Get-CimInstance Win32_ComputerSystem
+          $disk = Get-PSDrive C
+
+          Write-Host "CPU: $($computer.NumberOfLogicalProcessors)"
+          Write-Host "RAM: $([math]::Round($computer.TotalPhysicalMemory / 1GB, 2)) GB"
+          Write-Host "Free disk: $([math]::Round($disk.Free / 1GB, 2)) GB"
+
+      - name: Create workspace
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory `
+            -Path C:\Tiny11Build `
+            -Force | Out-Null
+
+      - name: Download official Tiny11 Builder
+        shell: pwsh
+        run: |
+          $url = "https://github.com/ntdevlabs/tiny11builder/archive/refs/heads/master.zip"
+
+          Invoke-WebRequest `
+            -Uri $url `
+            -OutFile C:\Tiny11Build\builder.zip
+
+          Expand-Archive `
+            -Path C:\Tiny11Build\builder.zip `
+            -DestinationPath C:\Tiny11Build\source `
+            -Force
+
+          $script = Get-ChildItem `
+            C:\Tiny11Build\source `
+            -Filter "tiny11Coremaker.ps1" `
+            -Recurse |
+            Select-Object -First 1
+
+          if (-not $script) {
+            throw "Tiny11 Core builder script not found."
+          }
+
+          Write-Host "Builder found: $($script.FullName)"
+
+      - name: Download official Windows 11 ISO
+        shell: pwsh
+        run: |
+          Write-Host "Microsoft provides temporary ISO URLs."
+          Write-Host "Automatic download requires a fresh official URL."
+
+          throw "ISO acquisition not configured. No unofficial ISO mirror will be used."
+
+      - name: Check DISM
+        if: always()
+        shell: pwsh
+        run: |
+          dism.exe /English /Get-CurrentEdition
+
+      - name: Check OSCDIMG
+        if: always()
+        shell: pwsh
+        run: |
+          $oscdimg = Get-ChildItem `
+            "C:\Program Files (x86)\Windows Kits" `
+            -Filter oscdimg.exe `
+            -Recurse `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+
+          if ($oscdimg) {
+            Write-Host "OSCDIMG found: $($oscdimg.FullName)"
+          }
+          else {
+            Write-Host "OSCDIMG not installed."
+          }
