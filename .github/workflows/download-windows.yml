@@ -46,11 +46,13 @@ jobs:
 
       - name: Install QEMU
         shell: pwsh
+        timeout-minutes: 5
         run: |
           choco install qemu -y --no-progress
 
-      - name: Locate and verify QEMU
+      - name: Locate QEMU
         shell: pwsh
+        timeout-minutes: 2
         run: |
           $searchPaths = @(
             "C:\Program Files\qemu",
@@ -69,6 +71,8 @@ jobs:
           }
 
           if (-not $qemu) {
+            Write-Host "Searching for QEMU..."
+
             $qemu = Get-ChildItem `
               "C:\Program Files" `
               -Filter "qemu-system-x86_64.exe" `
@@ -78,22 +82,82 @@ jobs:
           }
 
           if (-not $qemu) {
-            Write-Error "QEMU executable not found."
+            Write-Error "QEMU executable not found!"
             exit 1
           }
 
-          $qemuDir = Split-Path $qemu
-
-          $qemuDir | Out-File $env:GITHUB_PATH -Append
-
-          Write-Host "QEMU executable found:"
+          Write-Host "QEMU found:"
           Write-Host $qemu
 
-          & $qemu --version
+          "QEMU_PATH=$qemu" |
+            Out-File $env:GITHUB_ENV -Append
 
-      - name: Verify QEMU availability
+      - name: Verify QEMU
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $qemu = $env:QEMU_PATH
+
+          Write-Host "Testing QEMU..."
+
+          $output = "$env:TEMP\qemu-version.txt"
+          $errors = "$env:TEMP\qemu-errors.txt"
+
+          $process = Start-Process `
+            -FilePath $qemu `
+            -ArgumentList "--version" `
+            -PassThru `
+            -NoNewWindow `
+            -RedirectStandardOutput $output `
+            -RedirectStandardError $errors
+
+          try {
+            if (-not $process.WaitForExit(20000)) {
+              $process.Kill()
+              $process.WaitForExit()
+
+              Write-Error "QEMU timed out after 20 seconds."
+              exit 1
+            }
+
+            if (Test-Path $output) {
+              Get-Content $output
+            }
+
+            if ($process.ExitCode -ne 0) {
+              if (Test-Path $errors) {
+                Get-Content $errors
+              }
+
+              Write-Error "QEMU returned an error."
+              exit 1
+            }
+
+            Write-Host "QEMU verification successful!"
+          }
+          finally {
+            $process.Dispose()
+          }
+
+      - name: Final system report
         shell: pwsh
         run: |
-          qemu-system-x86_64 --version
+          Write-Host "=========================="
+          Write-Host "WINDOWS VM ENVIRONMENT"
+          Write-Host "=========================="
 
-          Write-Host "QEMU installation successful!"
+          Get-CimInstance Win32_ComputerSystem |
+            Select-Object NumberOfLogicalProcessors,
+                          @{Name="RAM_GB";Expression={
+                            [math]::Round(
+                              $_.TotalPhysicalMemory / 1GB, 2
+                            )
+                          }}
+
+          Get-PSDrive C |
+            Select-Object Name,
+                          @{Name="Free_GB";Expression={
+                            [math]::Round($_.Free / 1GB, 2)
+                          }}
+
+          Write-Host "Environment check completed."
