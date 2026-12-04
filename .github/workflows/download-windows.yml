@@ -1,0 +1,42 @@
+
+name: Download Windows 10 ISO
+
+on:
+  workflow_dispatch:
+
+jobs:
+  download:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check runner
+        shell: pwsh
+        run: |
+          Get-ComputerInfo |
+            Select-Object WindowsProductName,
+                          WindowsVersion
+
+      - name: Check available storage
+        shell: pwsh
+        run: |
+          Get-PSDrive C |
+            Format-List Used,Free
+
+      - name: Install QEMU
+        shell: pwsh
+        run: |
+          choco install qemu -y
+
+      - name: Verify QEMU
+        shell: pwsh
+        run: |
+          qemu-system-x86_64 --version
+
+      - name: Report environment
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_ComputerSystem |
+            Format-List NumberOfLogicalProcessors,
+                        TotalPhysicalMemory,
+                        HypervisorPresent
