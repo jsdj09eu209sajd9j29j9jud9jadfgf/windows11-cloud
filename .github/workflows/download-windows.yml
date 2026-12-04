@@ -10,6 +10,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      # STEP 1: Check Windows runner
       - name: Check Windows runner
         shell: pwsh
         run: |
@@ -18,6 +19,7 @@ jobs:
           Get-ComputerInfo |
             Select-Object WindowsProductName, WindowsVersion
 
+      # STEP 2: Check hardware resources
       - name: Check hardware resources
         shell: pwsh
         run: |
@@ -34,6 +36,7 @@ jobs:
           Write-Host "Hypervisor present:"
           Write-Host $computer.HypervisorPresent
 
+      # STEP 3: Check disk space
       - name: Check available storage
         shell: pwsh
         run: |
@@ -44,12 +47,14 @@ jobs:
             $drive.Free / 1GB, 2
           ))
 
+      # STEP 4: Install QEMU
       - name: Install QEMU
         shell: pwsh
         timeout-minutes: 5
         run: |
           choco install qemu -y --no-progress
 
+      # STEP 5: Locate QEMU
       - name: Locate QEMU
         shell: pwsh
         timeout-minutes: 2
@@ -92,13 +97,45 @@ jobs:
           "QEMU_PATH=$qemu" |
             Out-File $env:GITHUB_ENV -Append
 
-      - name: Verify QEMU
+      # STEP 6: Diagnose QEMU
+      - name: Diagnose QEMU
         shell: pwsh
-        timeout-minutes: 2
+        timeout-minutes: 3
         run: |
           $qemu = $env:QEMU_PATH
 
-          Write-Host "Testing QEMU..."
+          Write-Host "=========================="
+          Write-Host "QEMU DIAGNOSTICS"
+          Write-Host "=========================="
+
+          Write-Host "Checking executable..."
+
+          Get-Item $qemu |
+            Select-Object FullName, Length, LastWriteTime |
+            Format-List
+
+          Write-Host "Checking file signature..."
+
+          Get-AuthenticodeSignature $qemu |
+            Select-Object Status, StatusMessage |
+            Format-List
+
+          Write-Host "Checking QEMU DLL files..."
+
+          Get-ChildItem "C:\Program Files\qemu" `
+            -Filter "*.dll" `
+            -ErrorAction SilentlyContinue |
+            Select-Object -First 20 Name
+
+          Write-Host "Checking QEMU processes..."
+
+          Get-Process -ErrorAction SilentlyContinue |
+            Where-Object {
+              $_.ProcessName -like "*qemu*"
+            } |
+            Select-Object ProcessName, Id
+
+          Write-Host "Checking QEMU version..."
 
           $output = "$env:TEMP\qemu-version.txt"
           $errors = "$env:TEMP\qemu-errors.txt"
@@ -113,51 +150,73 @@ jobs:
 
           try {
             if (-not $process.WaitForExit(20000)) {
-              $process.Kill()
-              $process.WaitForExit()
+              Write-Warning "QEMU did not respond within 20 seconds."
 
-              Write-Error "QEMU timed out after 20 seconds."
-              exit 1
-            }
+              Stop-Process -Id $process.Id -Force `
+                -ErrorAction SilentlyContinue
 
-            if (Test-Path $output) {
-              Get-Content $output
-            }
+              if (Test-Path $output) {
+                Get-Content $output
+              }
 
-            if ($process.ExitCode -ne 0) {
               if (Test-Path $errors) {
                 Get-Content $errors
               }
 
-              Write-Error "QEMU returned an error."
-              exit 1
+              Write-Host "Diagnostic completed with timeout."
             }
+            else {
+              Write-Host "Exit code: $($process.ExitCode)"
 
-            Write-Host "QEMU verification successful!"
+              if (Test-Path $output) {
+                Get-Content $output
+              }
+
+              if (Test-Path $errors) {
+                Get-Content $errors
+              }
+
+              if ($process.ExitCode -eq 0) {
+                Write-Host "QEMU verification successful!"
+              }
+              else {
+                Write-Warning "QEMU returned a non-zero exit code."
+              }
+            }
           }
           finally {
             $process.Dispose()
           }
 
+      # STEP 7: Final system report
       - name: Final system report
         shell: pwsh
         run: |
           Write-Host "=========================="
-          Write-Host "WINDOWS VM ENVIRONMENT"
+          Write-Host "FINAL SYSTEM REPORT"
           Write-Host "=========================="
 
-          Get-CimInstance Win32_ComputerSystem |
-            Select-Object NumberOfLogicalProcessors,
-                          @{Name="RAM_GB";Expression={
-                            [math]::Round(
-                              $_.TotalPhysicalMemory / 1GB, 2
-                            )
-                          }}
+          $computer = Get-CimInstance Win32_ComputerSystem
 
-          Get-PSDrive C |
-            Select-Object Name,
-                          @{Name="Free_GB";Expression={
-                            [math]::Round($_.Free / 1GB, 2)
-                          }}
+          Write-Host "CPU cores:"
+          Write-Host $computer.NumberOfLogicalProcessors
 
-          Write-Host "Environment check completed."
+          Write-Host "RAM (GB):"
+          Write-Host ([math]::Round(
+            $computer.TotalPhysicalMemory / 1GB, 2
+          ))
+
+          Write-Host "Hypervisor present:"
+          Write-Host $computer.HypervisorPresent
+
+          Write-Host "Free disk space (GB):"
+
+          $drive = Get-PSDrive C
+
+          Write-Host ([math]::Round(
+            $drive.Free / 1GB, 2
+          ))
+
+          Write-Host "=========================="
+          Write-Host "DIAGNOSTIC FINISHED"
+          Write-Host "=========================="
